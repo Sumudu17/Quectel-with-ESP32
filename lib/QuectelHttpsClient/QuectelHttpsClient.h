@@ -74,6 +74,16 @@ public:
   void setClientCert(const char* pem) { clientCertPem = pem; certsDirty = true; }
   void setClientKey(const char* pem) { clientKeyPem = pem; certsDirty = true; }
 
+  // Extra attempts for get()/post() after an initial failure (default 2,
+  // i.e. up to 3 tries total). Between attempts, the PDP context is
+  // deactivated/reactivated (AT+QIDEACT/AT+QIACT) per the Quectel HTTP(S)
+  // Application Note §4.5 ("Sending GET/POST Requests Failure") remediation
+  // -- this recovers from a stale/wedged IP session but cannot succeed
+  // against a destination that is unreachable at the network level (e.g. a
+  // firewalled port), so a request will still legitimately fail after
+  // exhausting retries in that case. Not applied to getRange(): OTA already
+  // has its own whole-image retry loop at a higher level (QuectelOTA), and
+  // bouncing PDP mid-chunk-stream is deliberately left to that layer.
   void setMaxRetries(uint8_t retries) { maxRetries = retries; }
 
   // Runs InitializeModem..ConfigureHttps for the currently selected mode:

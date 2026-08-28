@@ -383,8 +383,21 @@ bool QuectelHttpsClient::get(const String& url, String& body, int& httpCode, uin
   setState(HttpsState::SetUrl);
   logInfo("[HttpsClient] GET " + url + " (mode=" + toString(mode) + " sslctxid=" + String(sslCtxForMode(mode)) + ")");
 
-  setState(HttpsState::SendRequest);
-  const bool ok = modem.httpsGet(url, body, httpCode, timeoutMs);
+  bool ok = false;
+  for (uint8_t attempt = 1; attempt <= maxRetries + 1; attempt++) {
+    setState(HttpsState::SendRequest);
+    ok = modem.httpsGet(url, body, httpCode, timeoutMs);
+    if (ok) break;
+
+    setState(HttpsState::Failed);
+    if (attempt > maxRetries) break;
+    // Datasheet remediation (HTTP(S) Application Note §4.5, "Sending
+    // GET/POST Requests Failure"): deactivate and reactivate the PDP
+    // context, then resend the request.
+    logInfo("[HttpsClient] GET failed (attempt " + String(attempt) + "/" + String(maxRetries + 1) +
+            "); bouncing PDP context " + String(pdpContextId) + " per datasheet §4.5 and retrying.");
+    modem.bouncePdp(pdpContextId);
+  }
 
   setState(ok ? HttpsState::ValidateResponse : HttpsState::Failed);
   if (!ok) {
@@ -402,8 +415,19 @@ bool QuectelHttpsClient::post(const String& url, const String& payload, String& 
   logInfo("[HttpsClient] POST " + url + " (mode=" + toString(mode) + " sslctxid=" + String(sslCtxForMode(mode)) +
           ", " + String(payload.length()) + " bytes)");
 
-  setState(HttpsState::SendRequest);
-  const bool ok = modem.httpsPost(url, payload, contentType, body, httpCode, timeoutMs);
+  bool ok = false;
+  for (uint8_t attempt = 1; attempt <= maxRetries + 1; attempt++) {
+    setState(HttpsState::SendRequest);
+    ok = modem.httpsPost(url, payload, contentType, body, httpCode, timeoutMs);
+    if (ok) break;
+
+    setState(HttpsState::Failed);
+    if (attempt > maxRetries) break;
+    // Same datasheet-documented remediation as get() -- see §4.5 there.
+    logInfo("[HttpsClient] POST failed (attempt " + String(attempt) + "/" + String(maxRetries + 1) +
+            "); bouncing PDP context " + String(pdpContextId) + " per datasheet §4.5 and retrying.");
+    modem.bouncePdp(pdpContextId);
+  }
 
   setState(ok ? HttpsState::ValidateResponse : HttpsState::Failed);
   if (!ok) {

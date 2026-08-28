@@ -60,8 +60,12 @@ You normally only talk to `QuectelOTA`. `QuectelModem` is exposed via
    5. Attaches the PS domain (`AT+CGATT=1`) and waits for `AT+CREG?` to report
       registered (home or roaming) and `AT+CGATT?` to report attached.
    6. Activates PDP context 1 (`AT+QIACT=1`) if not already active.
-   7. Configures the HTTPS context once (`AT+QHTTPCFG`, `AT+QSSLCFG` —
-      TLS 1.2, `seclevel=0`, SNI on).
+   7. Configures HTTPS transport via **[QuectelHttpsClient](../QuectelHttpsClient/)**
+      in `ServerVerification` mode (SSL context 1, TLS 1.2, `seclevel=1`,
+      SNI on, CA-pinned against the PEM passed to `setCaCert()` — required
+      before `begin()`). This replaced the old no-verification
+      `configureHttps()` call; see QuectelHttpsClient's own README for the
+      certificate-upload and per-mode SSL-context details.
 2. **Metadata fetch** (`ota.update(metadataUrl)`)
    1. `AT+QHTTPURL` + `AT+QHTTPGET` + `AT+QHTTPREAD` against your
       `firmware_info.php`-style endpoint (full-body GET — this is for small
@@ -103,6 +107,7 @@ is never marked bootable until every check has passed.
 #include <Arduino.h>
 #include <HardwareSerial.h>
 #include "QuectelOTA.h"
+#include "QuectelCerts.generated.h" // build-generated; see QuectelHttpsClient's README
 
 using namespace QuectelOTANS;
 
@@ -117,6 +122,7 @@ void setup() {
   Serial.begin(115200);
 
   ota.onStatus(statusCallback);
+  ota.setCaCert(kCaPemCert); // required: verifies the OTA server's TLS cert
   ota.setMaxChunkRetries(3);
   ota.setSubChunkSize(4096);
 
@@ -180,6 +186,7 @@ bool begin();                                   // modem bring-up
 OtaResult update(const String& metadataUrl);    // full OTA flow
 
 void onStatus(OtaStatusCallback cb, void* userData = nullptr);
+void setCaCert(const char* pem);                // required before begin(): CA to verify the OTA server
 void setMaxChunkRetries(uint8_t retries);       // default 3
 void setSubChunkSize(uint32_t bytes);           // default 8192
 void setStreamBufferSize(uint32_t bytes);       // default 2048 (currently unused headroom)

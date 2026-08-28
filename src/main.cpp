@@ -1,6 +1,9 @@
 #include <Arduino.h>
 #include <HardwareSerial.h>
 #include "QuectelOTA.h"
+// Build-generated (gitignored): embeds certs/ca.pem etc. as C++ strings.
+// See tools/generate_certs_header.py and lib/QuectelHttpsClient/README.md.
+#include "QuectelCerts.generated.h"
 
 using namespace QuectelOTANS;
 
@@ -26,6 +29,9 @@ void setup() {
   Serial.println(F("=================================================="));
 
   ota.onStatus(statusCallback);
+  // CA certificate the OTA HTTPS transport (ServerVerification / SSL
+  // context 1) verifies the update server's certificate against.
+  ota.setCaCert(kCaPemCert);
   ota.setMaxChunkRetries(3);
   ota.setSubChunkSize(4096 * 2);
   ota.setPreferPlainHttpForFirmware(false);

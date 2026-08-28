@@ -548,6 +548,95 @@ bool QuectelModem::httpsGet(const String& url, String& body, int& httpCode, uint
   return true;
 }
 
+bool QuectelModem::httpsPost(const String& url, const String& payload, const String& contentType,
+                              String& body, int& httpCode, uint32_t timeoutMs) {
+  body = "";
+  httpCode = 0;
+
+  if (!ensureUrlSet(url, timeoutMs)) return false;
+
+  if (contentType.length()) {
+    String buf;
+    sendAtWaitOk("AT+QHTTPCFG=\"contenttype\",1", buf, kAtOkTimeoutMs);
+  }
+
+  const uint32_t rsptime = timeoutMs / 1000;
+  const int dataLen = payload.length();
+  const String cmd = "AT+QHTTPPOST=" + String(dataLen) + "," + String(rsptime) + "," + String(rsptime);
+  String buffer;
+  drainSerial();
+  logLine(">> " + cmd);
+  serial.println(cmd);
+
+  if (!waitForToken(buffer, "CONNECT", timeoutMs)) {
+    logLine("[QuectelModem][ERROR] Timeout waiting for CONNECT (QHTTPPOST).");
+    return false;
+  }
+  logLine(">> [" + String(dataLen) + " bytes of POST payload]");
+  serial.print(payload); // no newline: length must match dataLen exactly
+
+  buffer = "";
+  if (!waitForToken(buffer, "+QHTTPPOST:", timeoutMs)) {
+    logLine("[QuectelModem][ERROR] Timeout waiting for +QHTTPPOST URC.");
+    return false;
+  }
+  String urcLine;
+  {
+    unsigned long ls = millis();
+    while (millis() - ls < 2000) {
+      if (serial.available()) {
+        char c = (char)serial.read();
+        if (logEnabled) Serial.print(c);
+        if (c == '\r' || c == '\n') { if (urcLine.length()) break; else continue; }
+        urcLine += c;
+      } else {
+        delay(2);
+      }
+    }
+  }
+  urcLine.trim();
+  int c1 = urcLine.indexOf(',');
+  int err = (c1 >= 0) ? urcLine.substring(0, c1).toInt() : urcLine.toInt();
+  int contentLen = 0;
+  if (c1 >= 0) {
+    int c2 = urcLine.indexOf(',', c1 + 1);
+    if (c2 >= 0) {
+      httpCode = urcLine.substring(c1 + 1, c2).toInt();
+      contentLen = urcLine.substring(c2 + 1).toInt();
+    } else {
+      httpCode = urcLine.substring(c1 + 1).toInt();
+    }
+  }
+
+  if (err != 0 || httpCode < 200 || httpCode >= 300) {
+    logLine("[QuectelModem][ERROR] HTTPS POST failed. err=" + String(err) + " http=" + String(httpCode));
+    return false;
+  }
+  if (contentLen <= 0) {
+    // Some servers return an empty body on POST -- not an error.
+    return true;
+  }
+
+  drainSerial();
+  logLine(">> AT+QHTTPREAD=" + String(rsptime));
+  serial.println("AT+QHTTPREAD=" + String(rsptime));
+
+  buffer = "";
+  if (!waitForToken(buffer, "CONNECT", timeoutMs)) {
+    logLine("[QuectelModem][ERROR] Timeout waiting for CONNECT (QHTTPREAD after POST).");
+    return false;
+  }
+  consumeOptionalCRLF(serial);
+
+  struct Ctx { String* out; } ctx{&body};
+  auto cb = [](const uint8_t* data, size_t len, void* ud) -> bool {
+    Ctx* c = static_cast<Ctx*>(ud);
+    for (size_t i = 0; i < len; i++) *c->out += (char)data[i];
+    return true;
+  };
+  return readBinaryBody((uint32_t)contentLen, cb, &ctx, timeoutMs);
+}
+
 bool QuectelModem::httpsGetRange(const String& url, uint32_t offset, uint32_t length,
                                  ChunkDataCallback onData, void* userData, uint32_t timeoutMs) {
   if (!ensureUrlSet(url, timeoutMs)) return false;

@@ -4,3 +4,7 @@
 .vscode/launch.json
 .vscode/ipch
 .serial_mcp/
+
+# TLS test material -- never commit private keys.
+/certs/
+lib/QuectelHttpsClient/QuectelCerts.generated.h

@@ -15,7 +15,15 @@
 //   Quectel HTTP(S) Application Note (QHTTPCFG/QHTTPURL/QHTTPGETEX/QHTTPREAD)
 //   Quectel AT Commands Manual (CPIN/CREG/CGATT/QIACT)
 // Only commands documented there are used; nothing is invented.
+namespace QuectelHttpsNS { class QuectelHttpsClient; }
+
 class QuectelModem {
+  // QuectelHttpsClient reuses this class's private AT-command primitives
+  // (sendAtWaitOk, waitForToken, drainSerial, readBinaryBody, the raw
+  // HardwareSerial) for certificate upload and per-mode SSL-context setup,
+  // instead of re-implementing UART/AT plumbing that already exists here.
+  friend class QuectelHttpsNS::QuectelHttpsClient;
+
 public:
   // Called with successive raw byte buffers while streaming a ranged GET.
   // Return false to abort the transfer early.
@@ -64,6 +72,12 @@ public:
   // entire body into `body`. Not for firmware-sized payloads.
   bool httpsGet(const String& url, String& body, int& httpCode, uint32_t timeoutMs = 30000);
 
+  // Full-body HTTPS POST (JSON/text payloads). Mirrors httpsGet's shape:
+  // reads the entire response body into `body`. Not for firmware-sized
+  // payloads.
+  bool httpsPost(const String& url, const String& payload, const String& contentType,
+                  String& body, int& httpCode, uint32_t timeoutMs = 30000);
+
   // Byte-ranged HTTPS GET via AT+QHTTPGETEX, streamed to `onData` in small
   // sub-chunks (never buffering the whole range). `length` is split
   // internally into sub-range AT+QHTTPGETEX/QHTTPREAD transactions of
@@ -84,7 +98,22 @@ public:
   // one in a transfer (see httpsGetRange comment). Default 1000ms.
   void setInterRequestDelayMs(uint32_t ms) { interRequestDelayMs = ms; }
 
+  // Escape hatch for callers (e.g. negative-path test apps) that need to
+  // issue an arbitrary AT command not otherwise wrapped by this class --
+  // delegates to the same primitive every other method here uses.
+  bool sendRawCommand(const String& cmd, String& response, uint32_t timeoutMs = 10000) {
+    return sendAtWaitOk(cmd, response, timeoutMs);
+  }
+
   void setLogEnabled(bool en) { logEnabled = en; }
+  bool isLogEnabled() const { return logEnabled; }
+
+  // Forces the next httpsGet/httpsPost/httpsGetRange to re-issue
+  // AT+QHTTPURL even for a URL identical to the last one -- needed after
+  // QuectelHttpsClient switches AT+QHTTPCFG="sslctxid" underneath this
+  // class, since a cached URL session belongs to whichever SSL context was
+  // active when it was set.
+  void invalidateUrlCache() { lastUrlValid = false; }
 
 private:
   HardwareSerial& serial;

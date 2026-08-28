@@ -8,17 +8,29 @@ into the ESP32's OTA partition (never buffered whole in RAM) and verified by
 MD5 — per chunk and for the whole image — before the new partition is ever
 activated.
 
+OTA's HTTPS transport (metadata fetch + firmware download) is CA-verified
+via **[QuectelHttpsClient](lib/QuectelHttpsClient/)** — a separate, reusable
+library offering three selectable TLS modes (no verification / CA server
+verification / mutual TLS) against independent Quectel SSL contexts. See its
+own README for the full design, and `platformio.ini`'s `https_tls_test`
+environment for a standalone example exercising all three modes.
+
 Built and validated end-to-end against real hardware (ThingsNode PCB V1 +
 EG800Z-CN) over a live cellular connection.
 
 ## Project layout
 
 ```
-lib/QuectelOTA/     The library itself -- see its own README for full docs:
-                    architecture, step-by-step OTA flow, full API reference,
-                    metadata JSON format, and lessons learned while building it.
-src/main.cpp        Example application: how to use the library end-to-end.
-platformio.ini      Build config for the ThingsNode_PCB_V1 pin map.
+lib/QuectelOTA/            The OTA library -- see its own README for full docs:
+                           architecture, step-by-step OTA flow, full API reference,
+                           metadata JSON format, and lessons learned while building it.
+lib/QuectelHttpsClient/    Reusable HTTPS/TLS layer (NoVerification / ServerVerification /
+                           MutualTLS) that QuectelOTA's transport is built on.
+src/main.cpp               Example application: how to use QuectelOTA end-to-end.
+examples/https_tls_test/   Standalone example exercising all three QuectelHttpsClient modes.
+certs/                     Local-only (gitignored) ca.pem/client.crt/client.key for TLS testing.
+tools/generate_certs_header.py  Build step embedding certs/ as a C++ header (gitignored output).
+platformio.ini              ThingsNode_PCB_V1 (OTA) and https_tls_test (TLS modes) build configs.
 ```
 
 `src/main.cpp` is intentionally kept as a minimal, readable example of the

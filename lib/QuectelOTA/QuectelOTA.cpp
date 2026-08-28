@@ -12,8 +12,6 @@ constexpr uint32_t kPdpTimeoutMs = 60000;
 constexpr uint32_t kNetworkTimeoutMs = 60000;
 constexpr uint32_t kMetadataTimeoutMs = 30000;
 constexpr uint32_t kChunkTimeoutMs = 90000;
-constexpr uint8_t kPdpContextId = 1;
-constexpr uint8_t kSslContextId = 2;
 
 bool isHexMd5(const String& s) {
   if (s.length() != 32) return false;
@@ -99,7 +97,7 @@ const char* toString(OtaResult result) {
 
 QuectelOTA::QuectelOTA(HardwareSerial& modemSerial, uint8_t pwrKeyPin, int8_t rxPin,
                        int8_t txPin, uint32_t baud)
-  : modem(modemSerial, pwrKeyPin, rxPin, txPin, baud) {}
+  : modem(modemSerial, pwrKeyPin, rxPin, txPin, baud), httpsClient(modem, kPdpContextId) {}
 
 void QuectelOTA::onStatus(OtaStatusCallback cb, void* userData) {
   statusCb = cb;
@@ -139,8 +137,13 @@ bool QuectelOTA::begin() {
     report(OtaStage::Failed, "PDP context activation failed.");
     return false;
   }
-  if (!modem.configureHttps(kSslContextId, kPdpContextId)) {
-    report(OtaStage::Failed, "HTTPS context configuration failed.");
+
+  // HTTPS transport: CA-pinned server verification (SSL context 1) via the
+  // shared QuectelHttpsClient library, instead of the old no-verification
+  // configureHttps(). Requires setCaCert() to have been called first.
+  httpsClient.setSecurityMode(QuectelHttpsNS::HttpsSecurityMode::ServerVerification);
+  if (!httpsClient.configure()) {
+    report(OtaStage::Failed, "HTTPS (ServerVerification) configuration failed: " + httpsClient.lastError());
     return false;
   }
 
@@ -152,7 +155,7 @@ bool QuectelOTA::fetchMetadata(const String& url, FirmwareMetadata& meta) {
   report(OtaStage::DownloadingMetadata, "GET " + url);
   String body;
   int httpCode = 0;
-  if (!modem.httpsGet(url, body, httpCode, kMetadataTimeoutMs)) {
+  if (!httpsClient.get(url, body, httpCode, kMetadataTimeoutMs)) {
     report(OtaStage::MetadataInvalid, "Metadata download failed (http=" + String(httpCode) + ").");
     return false;
   }
@@ -287,8 +290,8 @@ OtaResult QuectelOTA::processChunk(const FirmwareMetadata& meta, const ChunkMeta
          " offset=" + String(chunk.offset) + " size=" + String(chunk.size),
          (int)((uint64_t)chunk.offset * 100 / meta.firmwareSize));
 
-  const bool ok = modem.httpsGetRange(meta.firmwareUrl, chunk.offset, chunk.size,
-                                      chunkStreamCallback, &ctx, kChunkTimeoutMs);
+  const bool ok = httpsClient.getRange(meta.firmwareUrl, chunk.offset, chunk.size,
+                                       chunkStreamCallback, &ctx, kChunkTimeoutMs);
   if (!ctx.writeOk) {
     return OtaResult::ErrOtaWrite;
   }

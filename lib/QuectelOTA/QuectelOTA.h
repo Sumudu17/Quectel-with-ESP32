@@ -4,6 +4,7 @@
 #include <HardwareSerial.h>
 #include <MD5Builder.h>
 #include "QuectelModem.h"
+#include "QuectelHttpsClient.h"
 
 // High-level OTA orchestrator: fetches JSON metadata over HTTPS, then
 // streams the firmware binary from the Quectel modem chunk-by-chunk via
@@ -79,6 +80,11 @@ typedef void (*OtaStatusCallback)(OtaStage stage, const String& message, int pro
 
 class QuectelOTA {
 public:
+  // CA certificate (PEM) used to verify the OTA server's TLS certificate.
+  // Must be set before begin() for the HTTPS ServerVerification context to
+  // configure successfully. See lib/QuectelHttpsClient/README.md.
+  void setCaCert(const char* pem) { httpsClient.setCaCert(pem); }
+
   explicit QuectelOTA(HardwareSerial& modemSerial,
                        uint8_t pwrKeyPin = QUECTEL_MODEM_PWRKEY_PIN,
                        int8_t rxPin = QUECTEL_MODEM_RX_PIN,
@@ -133,7 +139,16 @@ public:
   QuectelModem& getModem() { return modem; }
 
 private:
+  static constexpr uint8_t kPdpContextId = 1;
+
   QuectelModem modem;
+  // OTA's HTTPS transport now goes through the shared, reusable
+  // QuectelHttpsClient (see lib/QuectelHttpsClient/) in ServerVerification
+  // mode (SSL context 1, CA-pinned) instead of QuectelModem's old
+  // ad-hoc configureHttps(). The chunk-download / MD5 / flash-write
+  // workflow below (processChunk, update()) is unchanged -- only the
+  // transport call each of those makes underneath it changed.
+  QuectelHttpsNS::QuectelHttpsClient httpsClient;
   OtaStatusCallback statusCb = nullptr;
   void* statusUserData = nullptr;
   uint8_t maxChunkRetries = 3;

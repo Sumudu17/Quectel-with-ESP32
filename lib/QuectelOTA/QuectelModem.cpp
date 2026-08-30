@@ -740,3 +740,12 @@ void QuectelModem::stop() {
   delay(200);
   drainSerial();
 }
+
+String QuectelModem::lastIpError() {
+  String buffer;
+  sendAtWaitOk("AT+QIGETERROR", buffer, 3000);
+  buffer.replace("\r", " ");
+  buffer.replace("\n", " ");
+  buffer.trim();
+  return buffer;
+}

@@ -108,6 +108,11 @@ public:
   void setLogEnabled(bool en) { logEnabled = en; }
   bool isLogEnabled() const { return logEnabled; }
 
+  // Runs AT+QIGETERROR and returns the trimmed result line. Per the SSL /
+  // TCP(IP) Application Notes this reports the detail code of the last
+  // failed IP/SSL AT command -- useful after a bare "+QHTTPGET: 701".
+  String lastIpError();
+
   // Forces the next httpsGet/httpsPost/httpsGetRange to re-issue
   // AT+QHTTPURL even for a URL identical to the last one -- needed after
   // QuectelHttpsClient switches AT+QHTTPCFG="sslctxid" underneath this

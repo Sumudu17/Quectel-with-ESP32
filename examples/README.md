@@ -91,3 +91,66 @@ escalates to reconnection.
 
 * `ThingsNode_PCB_V1` — the production OTA firmware (`src/main.cpp`).
 * `https_tls_test` — all three modes plus the negative tests in a single run.
+
+---
+
+# MQTT examples
+
+Standalone sketches that exercise **[QuectelMqttClient](../lib/QuectelMqttClient/)**
+against the ThingsNode broker at `185.2.101.222` (Mosquitto). One sketch per
+connection method; build one env at a time. They share
+`mqtt_example_common.h` (the non-blocking reconnect scheduler) so each
+`main.cpp` is just per-method config + `setup()`/`loop()`.
+
+| Sketch | Env | Broker | Method |
+|---|---|---|---|
+| `mqtt_tcp_example/main.cpp` | `mqtt_tcp_example` | `185.2.101.222:1883` | plain TCP + username/password (`admin`) |
+| `mqtt_tls_no_verify_example/main.cpp` | `mqtt_tls_no_verify_example` | `185.2.101.222:8883` | MQTTS, broker cert **not** verified (`seclevel 0`) |
+| `mqtt_tls_ca_example/main.cpp` | `mqtt_tls_ca_example` | `185.2.101.222:8883` | MQTTS, broker cert verified vs CA (`seclevel 1`) |
+| `mqtt_mtls_example/main.cpp` | `mqtt_mtls_example` | `185.2.101.222:8883` | MQTTS, mutual TLS (`seclevel 2`) |
+
+```bash
+pio run -e mqtt_mtls_example -t upload
+pio device monitor -e mqtt_mtls_example        # COM3, 115200 8N1
+```
+
+## Behaviour (all four)
+
+* **Bring-up once** — modem power-on / SIM / network / PDP, then
+  `mqtt.configure()` (`AT+QMTCFG` + certs + `AT+QSSLCFG`), `mqtt.connect()`
+  (`AT+QMTOPEN` / `AT+QMTCONN`), `mqtt.subscribe(<cmd topic>)`.
+* **Steady state** — publish one message every **5 s** to
+  `thingsnode/eg800z/<mode>/telemetry`; `mqtt.loop()` runs every iteration and
+  prints any message received on `thingsnode/eg800z/<mode>/cmd` via
+  `<<<< MQTT message …`.
+* **Automatic reconnection** — on `+QMTSTAT` / `+QMTPING` failure (or repeated
+  publish failure) it probes `AT` → `AT+CREG?`/`AT+CGATT?` → `AT+QIACT?`,
+  restores only the layer that dropped, then re-runs `configure()` /
+  `connect()` / `subscribe()`. Certs are **not** re-uploaded (modem UFS is
+  non-volatile). Non-blocking 5 → 10 → 20 → 30 s backoff. Never resets the
+  modem for an ordinary MQTT failure; never weakens the TLS mode.
+
+## Certificates
+
+`mqtt_tls_ca_example` and `mqtt_mtls_example` embed `certs/https_test/*`
+(ThingsNode-CA + `client1`) via `tools/generate_certs_header.py` as
+`kHttpsTestCaCert` / `kHttpsTestClientCrt` / `kHttpsTestClientKey` — the same
+identity the broker was configured with. `mqtt_tcp_example` and
+`mqtt_tls_no_verify_example` need no certificate material. UFS names are
+`mqtt_`-prefixed and the SSL context is `2`, so nothing the OTA path (ctx 1)
+or the HTTPS test (ctx 3–5) owns is touched.
+
+## Verifying from a PC
+
+```bash
+# Method 1
+mosquitto_sub -h 185.2.101.222 -p 1883 -u admin -P '<pw>' -t 'thingsnode/eg800z/tcp/telemetry' -v
+mosquitto_pub -h 185.2.101.222 -p 1883 -u admin -P '<pw>' -t 'thingsnode/eg800z/tcp/cmd' -m hello
+
+# Method 3 (CA verify)
+mosquitto_sub -h 185.2.101.222 -p 8883 --cafile ca.crt -t 'thingsnode/eg800z/tls/telemetry' -v
+
+# Method 4 (mutual TLS)
+mosquitto_pub -h 185.2.101.222 -p 8883 --cafile ca.crt --cert client1.crt --key client1.key \
+  -t 'thingsnode/eg800z/mtls/cmd' -m ping
+```

@@ -16,6 +16,7 @@
 //   Quectel AT Commands Manual (CPIN/CREG/CGATT/QIACT)
 // Only commands documented there are used; nothing is invented.
 namespace QuectelHttpsNS { class QuectelHttpsClient; }
+namespace QuectelMqttNS { class QuectelMqttClient; }
 
 class QuectelModem {
   // QuectelHttpsClient reuses this class's private AT-command primitives
@@ -23,6 +24,11 @@ class QuectelModem {
   // HardwareSerial) for certificate upload and per-mode SSL-context setup,
   // instead of re-implementing UART/AT plumbing that already exists here.
   friend class QuectelHttpsNS::QuectelHttpsClient;
+  // QuectelMqttClient (lib/QuectelMqttClient) reuses the same primitives for
+  // AT+QFUPL certificate upload, per-context AT+QSSLCFG, the AT+QMT* command
+  // set, and non-blocking +QMTRECV/+QMTSTAT/+QMTPING URC polling on the raw
+  // HardwareSerial -- again instead of duplicating UART/AT plumbing.
+  friend class QuectelMqttNS::QuectelMqttClient;
 
 public:
   // Called with successive raw byte buffers while streaming a ranged GET.

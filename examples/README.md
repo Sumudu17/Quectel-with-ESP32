@@ -12,9 +12,38 @@ env uses SSL contexts 3/4/5 and `htls_`-prefixed Quectel UFS file names.
 | `https_mtls.cpp` | `https_mtls` | `https://185.2.101.222:3008/test` | mutual TLS (seclevel 2) |
 | `https_tls_test/main.cpp` | `https_tls_test` | 3006 + 3007 + 3008 | all three + negative tests, one run |
 
+The three per-mode sketches run **continuously**: after a one-time modem
+bring-up + `https.configure()` they issue one GET every **5 s**, forever,
+and reconnect on their own if the link drops. The `https_tls_test` sketch is
+the older one-shot "run every mode once and stop" harness.
+
 Each per-mode sketch is self-contained (its own modem bring-up, cert /
-SSL-context config and `setup()`/`loop()`); it only reuses the
-`QuectelHttpsClient` / `QuectelOTA` libraries.
+SSL-context config, non-blocking scheduler and `setup()`/`loop()`); it only
+reuses the `QuectelHttpsClient` / `QuectelOTA` libraries.
+
+## Continuous behaviour (per-mode sketches)
+
+* **Periodic GET** — `millis()`-scheduled, one request every 5 s measured
+  from the previous request's *start*. The library `get()` is blocking, so
+  only one request is ever in flight; ticks that fall due while a request
+  runs are **skipped, not queued**. Each request prints its number, the
+  connection state, HTTP status, body and any error.
+* **One-time setup** — certificates are uploaded and the SSL context is
+  configured **once**. Steady-state requests only issue
+  `AT+QHTTPGET` / `AT+QHTTPREAD` / `AT+QHTTPSTOP`.
+* **Automatic reconnection** — after 2 consecutive failed GETs the sketch
+  probes the link layers (`AT` → `AT+CREG?`/`AT+CGATT?` → `AT+QIACT?`) and
+  restores **only** the one that is down:
+  * modem unresponsive → `ensureReady()` (pulses PWRKEY only if needed) + SIM;
+  * registration lost → `waitNetworkRegistered()`;
+  * PDP context lost → `bouncePdp()` (`AT+QIDEACT` / `AT+QIACT`).
+  A restored layer triggers one `https.configure()` (re-asserts
+  `AT+QHTTPCFG` / `AT+QSSLCFG`; certs are **not** re-uploaded — modem UFS is
+  non-volatile). Retry backoff is non-blocking **5 → 10 → 20 → 30 s** (capped).
+* **Fail-closed** — if every link layer is healthy but requests still fail,
+  it is reported as a likely server-side / certificate / authentication
+  problem: the modem is **not** reset, the TLS mode is **not** weakened, and
+  it retries slowly (30 s). The loop never stops permanently.
 
 ## Select / build / upload / monitor
 
@@ -43,18 +72,20 @@ Pick a mode one of two ways:
 `upload_port` / `monitor_port` are pinned to `COM3` in the shared
 `[httpstest_common]` section; override with `--upload-port` / `-p` if needed.
 
-Each run prints, for its one mode:
+Each run prints, per request:
 
 ```
-MODE: ServerVerification
-URL : https://185.2.101.222:3007/test
-[RESULT] PASS - HTTP 200, 560 bytes
----- response body ----
-{ "success": true, "listener": "ca-verify", ... }
------------------------
+======== request #7 ========
+  mode  : ServerVerification
+  url   : https://185.2.101.222:3007/test
+  state : ONLINE
+  result: OK   HTTP 200   560 bytes   2460ms
+  body  : { "success": true, "listener": "ca-verify", ... }
 ```
 
-or `[RESULT] FAIL - HTTP <code>, error: <message>` on a TLS / HTTP failure.
+or `result: FAIL  HTTP <code>  state=<state>  error: <message>` on a
+TLS / HTTP failure, followed by `[recover] ...` / `[backoff] ...` lines if it
+escalates to reconnection.
 
 ## Other environments (unchanged)
 
